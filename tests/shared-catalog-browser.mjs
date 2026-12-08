@@ -131,6 +131,10 @@ try {
         else if(method==="PATCH") {const id=parsed.searchParams.get("evaluation_item_id")?.replace("eq.","");for(const activity of activities)if(activity.evaluation_item_id===id)Object.assign(activity,body);}
       }
       else if(table==="daily_activity_rows") data=activities.map(activity=>({...activity,activity_at:activity.created_at,employee_id:userId,employee_name:"Prueba aislada",store_name:"Tienda prueba A"}));
+      else if(table==="weekly_activity_counts") {
+        assert.match(body.week_start,/^\d{4}-\d{2}-\d{2}$/);
+        data=[{store_id:storeA,scans:11,incidents:3,price_errors:1,mislabeled:1,without_label:0,smaller_size_not_displayed:1}];
+      }
       else if(table!=="active_transfer_files") { errors.push(`Unexpected API ${method} ${table}`); }
       await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(single?data[0]??null:data)});
     });
@@ -195,6 +199,18 @@ try {
     assert.ok(activities.some(row=>row.product_id===null&&row.article==="ART-01"&&row.amount===39.95));
     await nav("Registro");
     await page.locator(".daily-summary-grid").waitFor();
+    const weekly=page.locator(".weekly-summary-card");
+    const currentWeek=await weekly.locator(".weekly-summary-head small").textContent();
+    const weeklyStore=weekly.locator(".weekly-store-row").filter({hasText:"Tienda prueba A"});
+    await weeklyStore.locator('[data-label="Escaneos"]').getByText("11",{exact:true}).waitFor();
+    const beforeWeekChange=requests.filter(request=>request.table==="weekly_activity_counts").length;
+    await page.locator('.day-filters input[type="date"], .daily-filters input[type="date"]').fill("2026-11-30");
+    await page.waitForFunction(value=>document.querySelector(".weekly-summary-head small")?.textContent!==value,currentWeek);
+    await weeklyStore.locator('[data-label="Fallos"]').getByText("3",{exact:true}).waitFor();
+    const weeklyRequests=requests.filter(request=>request.table==="weekly_activity_counts");
+    assert.equal(weeklyRequests.length,beforeWeekChange+1);
+    assert.equal(weeklyRequests.at(-1).body.week_start,"2026-11-30");
+    assert.ok(requests.every(request=>request.table!=="scan_activity"||request.method!=="GET"));
     assert.ok(activities.some(row=>row.observation==="TALLA MENOR NO EXHIBIDA"));
     await nav("Inventario");
     if(await page.locator(".mobile-store-switcher select").isVisible())await page.locator(".mobile-store-switcher select").selectOption(storeB);

@@ -17,7 +17,7 @@ import { createProvisioningClient, supabase } from "@/app/lib/supabase";
 import { loadRegistrationStores, registrationLoadMessage } from "@/app/lib/registration";
 import { normalizeBarcode } from "@/app/lib/barcode";
 import { OBSERVATIONS, summarizeEvaluation, type Observation } from "@/app/lib/evaluation";
-import { caracasWeekRange, dateInputValue, isActivityIncident, isSmallerSizeIncident, summarizeActivityByStore, summarizeDailyActivity, type ActivityCountRow, type DailyActivityRow, type StoreActivitySummary } from "@/app/lib/daily-activity";
+import { caracasWeekRange, dateInputValue, isActivityIncident, isSmallerSizeIncident, summarizeDailyActivity, summarizeWeeklyActivity, type DailyActivityRow, type StoreActivitySummary, type WeeklyActivityCount } from "@/app/lib/daily-activity";
 import { ActiveTransfers, useActiveTransfers } from "@/app/active-transfers";
 import { findMinimumSize, matchesExpectedMinimum } from "@/app/lib/size-validation";
 import { MaintenanceScreen, useMaintenanceMode } from "@/app/maintenance-mode";
@@ -473,6 +473,7 @@ export default function Home() {
   const [weeklySummary, setWeeklySummary] = useState<StoreActivitySummary[]>([]);
   const [weeklyLoading, setWeeklyLoading] = useState(false);
   const [weeklyError, setWeeklyError] = useState<string | null>(null);
+  const weeklyRequestRef = useRef(0);
   const maintenance = useMaintenanceMode(sessionUserId);
   const videoRef = useRef<HTMLVideoElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -747,22 +748,20 @@ export default function Home() {
 
   const loadWeeklyActivity = useCallback(async (targetDate:string) => {
     if(!dailyVisibleStores.length)return;
+    const request = ++weeklyRequestRef.current;
     setWeeklyLoading(true);
     setWeeklyError(null);
     const range=caracasWeekRange(targetDate);
-    const rows:ActivityCountRow[]=[];
-    const pageSize=1000;
-    for(let start=0;;start+=pageSize){
-      let query=supabase.from("scan_activity").select("store_id,event_type,observation,created_at").gte("created_at",range.startIso).lt("created_at",range.endIso).order("created_at",{ascending:false}).range(start,start+pageSize-1);
-      if(!canViewAllDailyStores&&dailyVisibleStores[0]?.id)query=query.eq("store_id",dailyVisibleStores[0].id);
-      const {data,error}=await query;
-      if(error){setWeeklySummary([]);setWeeklyError("No se pudo cargar el resumen semanal.");setWeeklyLoading(false);return;}
-      for(const row of data??[])rows.push({storeId:String(row.store_id),eventType:row.event_type as DailyActivityRow["eventType"],observation:(row.observation as Observation|null)??null});
-      if((data?.length??0)<pageSize)break;
+    const {data,error}=await supabase.rpc("weekly_activity_counts",{week_start:range.startDate});
+    if(request!==weeklyRequestRef.current)return;
+    if(error){
+      setWeeklySummary([]);
+      setWeeklyError("No se pudo cargar el resumen semanal.");
+    }else{
+      setWeeklySummary(summarizeWeeklyActivity((data??[]) as WeeklyActivityCount[],dailyVisibleStores));
     }
-    setWeeklySummary(summarizeActivityByStore(rows,dailyVisibleStores));
     setWeeklyLoading(false);
-  },[canViewAllDailyStores,dailyVisibleStores]);
+  },[dailyVisibleStores]);
 
   useEffect(()=>{
     if (!storeId || !sessionUserId) return;
@@ -807,10 +806,18 @@ export default function Home() {
     if(view!=="daily"||!canViewDaily||!dailyStoreId)return;
     const task=window.setTimeout(()=>{
       void loadDailyActivity(dailyDate,dailyStoreId);
-      void loadWeeklyActivity(dailyDate);
     },0);
     return()=>window.clearTimeout(task);
-  },[view,canViewDaily,dailyDate,dailyStoreId,loadDailyActivity,loadWeeklyActivity]);
+  },[view,canViewDaily,dailyDate,dailyStoreId,loadDailyActivity]);
+
+  useEffect(()=>{
+    if(view!=="daily"||!canViewDaily||!sessionUserId)return;
+    const task=window.setTimeout(()=>void loadWeeklyActivity(dailyDate),0);
+    return()=>{
+      window.clearTimeout(task);
+      weeklyRequestRef.current++;
+    };
+  },[view,canViewDaily,sessionUserId,dailyDate,loadWeeklyActivity]);
 
   useEffect(()=>{
     if(view!=="catalog"||uploading||transfersBusy)return;

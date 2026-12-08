@@ -39,6 +39,37 @@ export type StoreActivitySummary = {
   smallerSizeNotDisplayed: number;
 };
 
+export type WeeklyActivityCount = {
+  store_id: string;
+  scans: number;
+  incidents: number;
+  price_errors: number;
+  mislabeled: number;
+  without_label: number;
+  smaller_size_not_displayed: number;
+};
+
+function compareStoreActivity(left: StoreActivitySummary, right: StoreActivitySummary) {
+  return right.incidents - left.incidents || right.scans - left.scans || left.storeName.localeCompare(right.storeName, "es");
+}
+
+export function summarizeWeeklyActivity(counts: WeeklyActivityCount[], stores: ActivityStore[]): StoreActivitySummary[] {
+  const byStore = new Map(counts.map((count) => [count.store_id, count]));
+  return stores.map((store) => {
+    const count = byStore.get(store.id);
+    return {
+      storeId: store.id,
+      storeName: store.name,
+      scans: count?.scans ?? 0,
+      incidents: count?.incidents ?? 0,
+      priceErrors: count?.price_errors ?? 0,
+      mislabeled: count?.mislabeled ?? 0,
+      withoutLabel: count?.without_label ?? 0,
+      smallerSizeNotDisplayed: count?.smaller_size_not_displayed ?? 0,
+    };
+  }).sort(compareStoreActivity);
+}
+
 export function isActivityIncident(row: Pick<DailyActivityRow, "eventType" | "observation">) {
   return row.eventType === "SIZE_NOT_DISPLAYED" || Boolean(row.observation && row.observation !== "SIN INCIDENCIAS");
 }
@@ -105,7 +136,7 @@ export function summarizeActivityByStore(rows: ActivityCountRow[], stores: Activ
     if (isSmallerSizeIncident(row)) summary.smallerSizeNotDisplayed += 1;
   }
 
-  return Array.from(summaries.values()).sort((left, right) => right.incidents - left.incidents || right.scans - left.scans || left.storeName.localeCompare(right.storeName, "es"));
+  return Array.from(summaries.values()).sort(compareStoreActivity);
 }
 
 function shiftIsoDate(value: string, days: number) {
